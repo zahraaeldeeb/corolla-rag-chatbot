@@ -154,13 +154,54 @@ usage_words = ["ازاي اغير", "ازاي استخدم", "ازاي اشغل"
                "ازاي اقفل", "ازاي اظبط", "زرار"]
 fault_ask = ask
 
+def expand_query(q):
+    prompt = f"""
+    You are an automotive terminology translator.
+
+    Convert the user's Egyptian Arabic car problem into
+    English technical search terms.
+
+    Keep the original meaning. Do not diagnose the problem.
+    Return only search keywords, no explanation.
+
+    Examples:
+    الفرامل بتصفر
+    -> brake squealing, brake squeaking, brakes making noise
+
+    العربية بتترعش
+    -> vehicle vibration, engine vibration, rough idle
+
+    العربية بتسخن
+    -> engine overheating, high coolant temperature
+
+    User question: {q}
+    """
+    try:
+        response = llm.invoke(prompt)
+        return response.content
+    except Exception:
+        return q
+
 def bot(q):
-    if not any(w in q for w in usage_words):
-        return fault_ask(q)
-    docs = pdf_db.similarity_search(translate.invoke({"question": q}), k=4)
+
+    if any(w in q for w in usage_words):
+
+        search_q = translate.invoke({"question": q})
+
+    else:
+        search_q = expand_query(q)
+
+    docs = pdf_db.similarity_search(search_q, k=5)
+
     context = "\n\n".join(d.page_content for d in docs)
+
     pages = sorted({d.metadata["page"] for d in docs})
-    answer = manual_chain.invoke({"context": context, "question": q})
+
+    answer = manual_chain.invoke({
+        "context": context,
+        "question": q
+    })
+
     return f"{answer}\n\n📖 راجع صفحات الـ PDF: {pages}"
 
 for q in ["ازاي اغير الكاوتش؟", "الفرامل بتصفر", "يعني ايه كود P0300؟"]:
