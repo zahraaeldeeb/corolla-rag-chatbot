@@ -1,16 +1,15 @@
 import csv, re, os
 from urllib.parse import quote
 import streamlit as st
-import torch
 from pydantic import BaseModel, Field
 from pypdf import PdfReader
-from transformers import BitsAndBytesConfig
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser, JsonOutputParser
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
-from langchain_huggingface import HuggingFaceEmbeddings, ChatHuggingFace, HuggingFacePipeline
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_google_genai import ChatGoogleGenerativeAI
 
 st.set_page_config(page_title="دكتور كورولا", page_icon="🚗")
 
@@ -89,7 +88,7 @@ def load():
     with open("obd2-codes.csv", encoding="utf-8-sig") as f:
         codes = {r["code"].strip().upper(): "\n".join(f"{k}: {v}" for k, v in r.items())
                  for r in csv.DictReader(f)}
-    emb = HuggingFaceEmbeddings(model_name="Qwen/Qwen3-Embedding-0.6B")
+    emb = HuggingFaceEmbeddings(model_name="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
     guide_db = FAISS.from_documents(guide, emb)
     pdf_db = None
     if os.path.exists("OM12F00U.pdf"):
@@ -98,12 +97,8 @@ def load():
         splitter = RecursiveCharacterTextSplitter(chunk_size=1000, chunk_overlap=150)
         pdf_db = FAISS.from_documents(splitter.split_documents(
             [d for d in pages if len(d.page_content.strip()) > 100]), emb)
-    quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float16)
-    llm = ChatHuggingFace(llm=HuggingFacePipeline.from_model_id(
-        model_id="Qwen/Qwen2.5-7B-Instruct", task="text-generation",
-        model_kwargs={"quantization_config": quant, "device_map": "auto"},
-        pipeline_kwargs={"max_new_tokens": 500, "do_sample": False,
-                         "repetition_penalty": 1.1, "return_full_text": False}))
+    key = st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_API_KEY")
+    llm = ChatGoogleGenerativeAI(model="gemini-3.8-flash", google_api_key=key)
     return guide, codes, guide_db, pdf_db, llm
 
 def chain(system, parser=None):
