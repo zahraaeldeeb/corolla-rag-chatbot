@@ -1,6 +1,6 @@
 streamlit
 pypdf
-pydantic
+pydantic>=2,<3
 langchain-core
 langchain-community
 langchain-text-splitters
