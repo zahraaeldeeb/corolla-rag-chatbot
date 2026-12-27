@@ -6,9 +6,9 @@
 
 | Field            | Value                                |
 | ---------------- | ------------------------------------ |
-| Full Name        |                                      |
+| Full Name        |  Alzahraa Mohamed Aldeeb              |
 | Project Name     | Corolla Fault Assistant (RAG Chatbot) |
-| GitHub Username  |                                      |
+| GitHub Username  |  zahraaeldeeb                         |
 | Challenge Batch  | June–July 2026                       |
 | Training Program | Large Language Models (LLMs) Program |
 | Organization     | [**Edrak for Ai**](https://edrak4ai.com/en)                         |
