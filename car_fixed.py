@@ -1,6 +1,6 @@
 
 # ==========================================
-# 1. Install Libraries
+# 1. INSTALL
 # ==========================================
 
 !pip install -q langchain-core langchain-text-splitters pypdf
@@ -9,12 +9,12 @@
 
 
 # ==========================================
-# 2. Imports
+# 2. IMPORTS
 # ==========================================
 
 import os
-import csv
 import re
+import csv
 import torch
 
 from pypdf import PdfReader
@@ -34,7 +34,7 @@ from langchain_huggingface import (
 
 
 # ==========================================
-# 3. File Paths
+# 3. FILE PATHS
 # ==========================================
 
 PDF_PATH = "/content/OM12F00U.pdf"
@@ -45,14 +45,14 @@ INDEX_PATH = "/content/corolla_faiss_index"
 
 for path in [PDF_PATH, CSV_PATH, MD_PATH]:
     if not os.path.exists(path):
-        raise FileNotFoundError(f"File not found: {path}")
+        raise FileNotFoundError(f"Missing file: {path}")
 
 
 # ==========================================
-# 4. Load Embedding Model
+# 4. EMBEDDINGS
 # ==========================================
 
-print("Loading Embedding Model...")
+print("Loading embeddings...")
 
 embeddings = HuggingFaceEmbeddings(
     model_name="Qwen/Qwen3-Embedding-0.6B"
@@ -60,16 +60,18 @@ embeddings = HuggingFaceEmbeddings(
 
 
 # ==========================================
-# 5. Prepare Documents and FAISS
+# 5. LOAD / BUILD DATABASE
 # ==========================================
 
-if (
+index_exists = (
     os.path.isdir(INDEX_PATH)
     and os.path.exists(os.path.join(INDEX_PATH, "index.faiss"))
     and os.path.exists(os.path.join(INDEX_PATH, "index.pkl"))
-):
+)
 
-    print("Loading saved FAISS database...")
+if index_exists:
+
+    print("Loading existing FAISS index...")
 
     db = FAISS.load_local(
         INDEX_PATH,
@@ -79,20 +81,17 @@ if (
 
 else:
 
-    print("Preparing database for the first time...")
+    print("Building database...")
 
     all_docs = []
 
-    # --------------------------------------
-    # Markdown Data
-    # --------------------------------------
-
-    with open(MD_PATH, encoding="utf-8") as f:
-        text = f.read()
+    # Markdown
+    with open(MD_PATH, "r", encoding="utf-8") as f:
+        md_text = f.read()
 
     md_chunks = re.findall(
         r"### CHUNK_START id=(COR-\d+)\n(.*?)\n### CHUNK_END id=\1",
-        text,
+        md_text,
         re.S
     )
 
@@ -110,11 +109,8 @@ else:
 
     all_docs.extend(md_docs)
 
-    # --------------------------------------
-    # OBD CSV Data
-    # --------------------------------------
-
-    with open(CSV_PATH, encoding="utf-8-sig") as f:
+    # CSV
+    with open(CSV_PATH, "r", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
 
     csv_docs = []
@@ -135,44 +131,40 @@ else:
 
     all_docs.extend(csv_docs)
 
-    # --------------------------------------
-    # Toyota PDF Data
-    # --------------------------------------
-
-    print("Reading Toyota Manual...")
+    # PDF
+    print("Reading Toyota manual...")
 
     reader = PdfReader(PDF_PATH)
 
     pdf_docs = []
 
-    for page_number, page in enumerate(reader.pages, start=1):
+    for page_num, page in enumerate(reader.pages, start=1):
 
         content = page.extract_text() or ""
 
-        if len(content.strip()) > 100:
+        if content.strip():
 
             pdf_docs.append(
                 Document(
                     page_content=content,
                     metadata={
                         "source": "Toyota Manual",
-                        "page": page_number
+                        "page": page_num
                     }
                 )
             )
 
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=1000,
-        chunk_overlap=150
+        chunk_size=900,
+        chunk_overlap=120
     )
 
     pdf_chunks = splitter.split_documents(pdf_docs)
 
     all_docs.extend(pdf_chunks)
 
-    print(f"Total documents: {len(all_docs)}")
-
-    print("Building FAISS database...")
+    print("Total documents:", len(all_docs))
+    print("Creating FAISS index...")
 
     db = FAISS.from_documents(
         all_docs,
@@ -181,16 +173,16 @@ else:
 
     db.save_local(INDEX_PATH)
 
-    print("FAISS database saved successfully!")
+    print("Database saved!")
 
 
 # ==========================================
-# 6. Prepare OBD Codes
+# 6. LOAD OBD CODES
 # ==========================================
 
 codes = {}
 
-with open(CSV_PATH, encoding="utf-8-sig") as f:
+with open(CSV_PATH, "r", encoding="utf-8-sig") as f:
 
     rows = list(csv.DictReader(f))
 
@@ -214,10 +206,10 @@ with open(CSV_PATH, encoding="utf-8-sig") as f:
 
 
 # ==========================================
-# 7. Load Qwen LLM
+# 7. LOAD LLM
 # ==========================================
 
-print("Loading Qwen LLM...")
+print("Loading Qwen...")
 
 quant = BitsAndBytesConfig(
     load_in_4bit=True,
@@ -232,7 +224,7 @@ pipe = HuggingFacePipeline.from_model_id(
         "device_map": "auto"
     },
     pipeline_kwargs={
-        "max_new_tokens": 400,
+        "max_new_tokens": 180,
         "do_sample": False,
         "repetition_penalty": 1.1,
         "return_full_text": False
@@ -241,202 +233,227 @@ pipe = HuggingFacePipeline.from_model_id(
 
 llm = ChatHuggingFace(llm=pipe)
 
+print("Bot is ready!")
+
 
 # ==========================================
-# 8. Egyptian Arabic Query Expansion
+# 8. EGYPTIAN ARABIC DICTIONARY
 # ==========================================
 
 query_terms = {
 
-    # Brakes
-    "الفرامل": "brakes brake system",
-    "بتصفر": "squealing squeaking noise",
-    "صفير": "squealing squeaking noise",
-    "صفارة": "squealing squeaking noise",
-
-    # Engine sounds
-    "بتخبط": "knocking noise",
-    "خبط": "knocking noise",
-    "طقطقة": "clicking noise",
-    "تكتكة": "ticking noise",
-
-    # Vibration
-    "بتترعش": "vibration shaking",
-    "رعشة": "vibration",
-
-    # Overheating
-    "بتسخن": "engine overheating high temperature",
-    "سخونة": "engine overheating",
-    "حرارة": "engine coolant temperature",
-
-    # Steering
-    "الدركسيون": "steering wheel steering system",
-    "تقيل": "stiff hard steering",
-
-    # Tires
-    "الكاوتش": "tire tyre",
-    "العجل": "wheel tire",
-
-    # Battery and engine
-    "البطارية": "battery",
-    "الموتور": "engine",
-    "الفتيس": "transmission gearbox",
-    "الردياتير": "radiator cooling system",
-
-    # Smoke and oil
-    "دخان": "smoke exhaust",
-    "زيت": "engine oil",
-    "تهريب": "leak leakage",
-
-    # Starting problems
-    "بتدور": "engine starting",
-    "مش راضية تدور": "engine will not start starting problem",
-    "مش بتدور": "engine does not start",
-    "مش عايزة تدور": "engine will not start",
-
-    # Sudden engine stop
-    "وقفت فجأة": "vehicle stopped suddenly engine stopped running",
-    "العربية وقفت": "vehicle stopped engine stopped running",
+    # Engine stopped
+    "وقفت فجأة": "engine stopped suddenly engine stall vehicle stopped while driving",
+    "العربية وقفت": "vehicle stopped suddenly engine stopped running",
     "فصلت وأنا ماشي": "engine stopped while driving sudden engine shutdown",
     "فصلت وانا ماشي": "engine stopped while driving sudden engine shutdown",
     "بطلت مرة واحدة": "engine suddenly stopped running engine stall",
     "بطلت فجأة": "engine suddenly stopped running engine stall",
     "الموتور وقف": "engine stopped running engine stall",
     "الموتور بطل": "engine stopped running engine stall",
+    "مش راضية تدور": "engine will not start starting problem",
+    "مش عايزة تدور": "engine will not start",
+    "مش بتدور": "engine does not start",
+    "مش بتسحب": "loss of engine power",
+    "بتطفي": "engine stalling engine shuts off",
     "طفت": "engine shut off suddenly",
     "فصلت": "engine shut off suddenly",
     "بطلت": "engine stopped running engine stall",
-    "وقفت": "vehicle stopped engine stopped",
-    "مش بتسحب": "loss of engine power",
-    "فقدت القوة": "loss of engine power"
+
+    # Brakes
+    "الفرامل": "brakes brake system",
+    "بتصفر": "brake squealing squeaking noise",
+    "صفير": "brake squealing noise",
+    "صفارة": "brake squealing noise",
+    "بتزيق": "brake squeaking noise",
+
+    # Engine
+    "الموتور": "engine",
+    "بتخبط": "engine knocking noise",
+    "خبط": "knocking noise",
+    "طقطقة": "clicking noise",
+    "تكتكة": "ticking noise",
+    "بتترعش": "engine vibration shaking",
+    "رعشة": "vibration shaking",
+
+    # Cooling
+    "بتسخن": "engine overheating high temperature",
+    "سخونة": "engine overheating",
+    "حرارة": "engine coolant temperature",
+    "الردياتير": "radiator cooling system",
+    "مياه": "coolant fluid level",
+
+    # Steering and tires
+    "الدركسيون": "steering wheel steering system",
+    "تقيل": "stiff hard steering",
+    "الكاوتش": "tire tyre",
+    "العجل": "wheel tire",
+
+    # Other
+    "البطارية": "battery",
+    "الفتيس": "transmission gearbox",
+    "دخان": "smoke exhaust",
+    "زيت": "engine oil",
+    "تهريب": "leak leakage"
 }
 
 
-def expand_query(q):
+def expand_query(question):
 
-    terms = []
+    q = question.lower()
 
-    q_lower = q.lower()
+    expanded_terms = []
 
-    for word, meaning in query_terms.items():
+    for arabic, english in query_terms.items():
 
-        if word in q_lower:
-            terms.append(meaning)
+        if arabic in q:
+            expanded_terms.append(english)
 
-    expanded = q + " " + " ".join(terms)
-
-    return expanded
+    return question + " " + " ".join(expanded_terms)
 
 
 # ==========================================
-# 9. Answer Prompt
+# 9. RETRIEVAL FUNCTION
 # ==========================================
 
-answer_prompt = ChatPromptTemplate.from_messages([
+def retrieve_documents(question):
+
+    expanded = expand_query(question)
+
+    # Search using original and expanded questions
+    search_queries = [
+        question,
+        expanded
+    ]
+
+    # Remove duplicate queries
+    search_queries = list(dict.fromkeys(search_queries))
+
+    results = {}
+
+    for query in search_queries:
+
+        found = db.similarity_search_with_score(
+            query,
+            k=6
+        )
+
+        for doc, score in found:
+
+            key = (
+                doc.page_content[:250],
+                doc.metadata.get("source"),
+                doc.metadata.get("page")
+            )
+
+            if key not in results or score < results[key][1]:
+
+                results[key] = (doc, score)
+
+    # Lower FAISS distance is better
+    ranked = sorted(
+        results.values(),
+        key=lambda x: x[1]
+    )
+
+    return expanded, ranked[:5]
+
+
+# ==========================================
+# 10. ANSWER PROMPT
+# ==========================================
+
+prompt = ChatPromptTemplate.from_messages([
 
     (
         "system",
         """
-        أنت مساعد متخصص في أعطال Toyota Corolla.
+أنت مساعد متخصص في أعطال Toyota Corolla.
 
-        قواعد الإجابة:
+اتبع القواعد التالية:
 
-        1. رد باللهجة المصرية الطبيعية والبسيطة.
-        2. اعتمد فقط على المعلومات الموجودة في CONTEXT.
-        3. لا تخترع أسباب أو حلول غير مذكورة في المصدر.
-        4. لو المعلومات غير كافية، وضح أن الداتا الحالية
-           لا تحتوي على معلومة مؤكدة عن المشكلة.
-        5. لا تفترض أن كل مشكلة لها سبب واحد.
-        6. اسأل المستخدم عن تفاصيل إضافية لو السؤال عام
-           والمعلومات المتاحة لا تكفي.
-        7. لو فيه تحذير أمان في المصدر، اذكره.
-        8. لا تدّعي أنك شخص أو ميكانيكي.
-        9. لا تقدم خطوات إصلاح غير موجودة في المصدر.
-        10. لو العربية توقفت أثناء القيادة، لا تطلب من
-            المستخدم مواصلة القيادة. وجّهه لمكان آمن
-            وطلب المساعدة عند الحاجة.
+1. تحدث باللهجة المصرية الطبيعية.
+2. افهم المعنى حتى لو المستخدم كتب بالعامية.
+3. لا تشترط تطابق كلمات السؤال مع كلمات الدليل.
+4. استخدم كل المعلومات المرتبطة بالمشكلة في CONTEXT.
+5. اشرح المعلومة بشكل مباشر وبسيط.
+6. لا تخترع أسباب أو حلول أو أرقام.
+7. لو السياق فيه معلومة عن المشكلة، استخدمها.
+8. لو السياق لا يحتوي على معلومة كافية، قل ذلك بوضوح.
+9. لو السؤال عام، اسأل عن تفاصيل تساعد في تحديد المشكلة.
+10. لو العربية توقفت أثناء القيادة، انصح السائق بالتوقف
+    في مكان آمن وطلب المساعدة عند الحاجة.
 
-        CONTEXT:
-        {context}
-        """
+لا تكرر عبارة "لا توجد معلومات" إذا كان السياق يحتوي
+على معلومة مرتبطة بالسؤال حتى لو كانت بصياغة مختلفة.
+
+CONTEXT:
+{context}
+"""
     ),
 
     ("human", "{question}")
 
 ])
 
-answer_chain = answer_prompt | llm | StrOutputParser()
+answer_chain = prompt | llm | StrOutputParser()
 
 
 # ==========================================
-# 10. Main Bot Function
+# 11. MAIN BOT
 # ==========================================
 
-def bot(q):
+def bot(question):
 
-    q = q.strip()
+    question = question.strip()
 
-    if not q:
+    if not question:
         return "اكتبلي المشكلة الأول."
 
-    # --------------------------------------
-    # Direct OBD Code Search
-    # --------------------------------------
-
-    found_codes = [
-
-        code for code in re.findall(
-            r"\b[PBCU][0-9A-F]{4}\b",
-            q.upper()
-        )
-
-        if code in codes
-    ]
-
-    if found_codes:
-
-        return "\n\n".join(
-            codes[code]
-            for code in found_codes
-        )
-
-    # --------------------------------------
-    # Expand Egyptian Arabic Query
-    # --------------------------------------
-
-    search_q = expand_query(q)
-
-    print("\nExpanded Query:", search_q)
-
-    # --------------------------------------
-    # Search FAISS Database
-    # --------------------------------------
-
-    docs = db.similarity_search(
-        search_q,
-        k=5
+    # Direct OBD lookup
+    found_codes = re.findall(
+        r"\b[PBCU][0-9A-F]{4}\b",
+        question.upper()
     )
 
-    if not docs:
+    for code in found_codes:
 
-        return (
-            "ملقتش معلومات كفاية عن المشكلة دي في الداتا."
-        )
+        if code in codes:
 
-    # --------------------------------------
-    # Prepare Context
-    # --------------------------------------
+            return (
+                "معلومات الكود من قاعدة بيانات OBD:\n\n"
+                + codes[code]
+            )
+
+    # Retrieval
+    expanded, results = retrieve_documents(question)
+
+    print("\n===== EXPANDED QUERY =====")
+    print(expanded)
+
+    print("\n===== RETRIEVED DOCUMENTS =====")
+
+    if not results:
+        return "ملقتش مستندات مرتبطة بالسؤال في قاعدة البيانات."
 
     context_parts = []
 
-    for i, doc in enumerate(docs, start=1):
+    sources = []
+
+    for i, (doc, score) in enumerate(results, 1):
 
         source = doc.metadata.get("source", "Unknown")
-        page = doc.metadata.get("page", "N/A")
+        page = doc.metadata.get("page")
+
+        print(f"\nDocument {i}")
+        print("Score:", round(float(score), 4))
+        print("Source:", source)
+        print("Page:", page)
+        print(doc.page_content[:900])
+        print("-" * 50)
 
         context_parts.append(
             f"""
-            Document {i}
             Source: {source}
             Page: {page}
 
@@ -444,47 +461,33 @@ def bot(q):
             """
         )
 
-    context = "\n\n".join(context_parts)
-
-    # --------------------------------------
-    # Generate Answer
-    # --------------------------------------
-
-    answer = answer_chain.invoke({
-
-        "context": context,
-        "question": q
-
-    })
-
-    # --------------------------------------
-    # Show Sources
-    # --------------------------------------
-
-    sources = []
-
-    for doc in docs:
-
-        source = doc.metadata.get("source", "Unknown")
-        page = doc.metadata.get("page")
-
         if page:
             sources.append(f"صفحة {page} من الكتالوج")
 
         elif source == "Toyota Markdown":
             chunk_id = doc.metadata.get("chunk_id")
             if chunk_id:
-                sources.append(f"دليل الصيانة - {chunk_id}")
+                sources.append(f"دليل الصيانة {chunk_id}")
 
         elif source == "OBD Codes":
             sources.append("قاعدة بيانات OBD-II")
+
+    context = "\n\n".join(context_parts)
+
+    # Generate answer
+    answer = answer_chain.invoke({
+
+        "context": context,
+        "question": question
+
+    })
 
     sources = list(dict.fromkeys(sources))
 
     if sources:
 
         answer += (
-            "\n\n📚 المصادر المستخدمة:\n"
+            "\n\n📚 المصادر:\n"
             + "\n".join(sources)
         )
 
@@ -492,59 +495,44 @@ def bot(q):
 
 
 # ==========================================
-# 11. Chat Function
+# 12. CHAT
 # ==========================================
 
-def chat(q):
-
-    return bot(q)
+def chat(question):
+    return bot(question)
 
 
 # ==========================================
-# 12. Test Questions
+# 13. TEST
 # ==========================================
 
-questions = [
+test_questions = [
 
     "الفرامل بتصفر",
-
     "العربية بتسخن",
-
-    "في صوت خبط مع المطبات",
-
-    "يعني ايه كود P0300؟",
-
     "العربية وقفت فجأة",
-
     "العربية فصلت وأنا ماشي",
-
     "الموتور بطل مرة واحدة",
-
-    "العربية مش راضية تدور"
+    "العربية مش راضية تدور",
+    "يعني ايه كود P0300؟"
 
 ]
 
-for q in questions:
+for question in test_questions:
 
-    print("\nإنت:", q)
+    print("\n\nUSER:", question)
 
-    print("\nالبوت:", chat(q))
+    response = chat(question)
+
+    print("\nBOT:", response)
 
     print("\n" + "=" * 70)
 
 
 # ==========================================
-# 13. Interactive Chat
+# 14. ASK YOUR OWN QUESTION
 # ==========================================
 
-while True:
+# اكتبي سؤالك هنا وشغلي الخلية
 
-    q = input("\nإنت: ").strip()
-
-    if q.lower() == "exit":
-        print("مع السلامة!")
-        break
-
-    if q:
-
-        print("\nالبوت:", chat(q))
+# print(chat("العربية وقفت فجأة"))
