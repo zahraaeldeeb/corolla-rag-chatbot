@@ -12,7 +12,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import FAISS
 from langchain_huggingface import HuggingFaceEmbeddings, ChatHuggingFace, HuggingFacePipeline
 
-st.set_page_config(page_title="ميكانيكي الكورولا", page_icon="🚗")
+st.set_page_config(page_title="دكتور كورولا", page_icon="🚗")
 
 # ---------- الشكل ----------
 def car(color):
@@ -51,13 +51,17 @@ h1{font-family:Lalezar,cursive!important;color:#ffd23f;text-align:center;font-si
 .sky{position:fixed;inset:0 0 40% 0;pointer-events:none;z-index:0;background-image:radial-gradient(2px 2px at 20px 30px,#fff,transparent),radial-gradient(1.5px 1.5px at 90px 80px,#fff,transparent),radial-gradient(1px 1px at 150px 40px,#fff,transparent);background-size:180px 130px;animation:twinkle 2.5s ease-in-out infinite alternate}
 .moon{position:fixed;top:70px;left:7%;width:60px;height:60px;border-radius:50%;box-shadow:-14px 10px 0 #fff1b0;pointer-events:none}
 @keyframes twinkle{to{opacity:.35}}
+.hero{text-align:center;margin-bottom:18px}
+.hero .name{font-family:Lalezar,cursive;font-size:3.6rem;color:#ffd23f;text-shadow:0 4px 0 #c2355a;line-height:1.3}
+.hero .ask{font-size:1.5rem;font-weight:700;color:#fff;animation:pop .8s ease-out}
 </style>
 <div class="sky"></div><div class="moon"></div>
 <div class="road"><div class="car c"></div><div class="car a"></div><div class="car b"></div></div>
 """
 CSS = CSS.replace("RED", car("#ff4d6d")).replace("BLUE", car("#2ec4ff")).replace("GREEN", car("#4ade80"))
 st.markdown(CSS, unsafe_allow_html=True)
-st.title("ميكانيكي الكورولا 🔧")
+st.markdown("""<div class="hero"><div class="name">دكتور كورولا</div>
+<div class="ask">أخبار عربيتك إيه النهارده؟</div></div>""", unsafe_allow_html=True)
 
 # ---------- البوت ----------
 class Choice(BaseModel):
@@ -141,7 +145,7 @@ def bot(q):
 
 # ---------- الشات ----------
 if "messages" not in st.session_state:
-    st.session_state.messages = [("assistant", "أهلاً يا ريس، العربية مالها؟")]
+    st.session_state.messages = []
 
 with st.form("ask", clear_on_submit=True):
     typed = st.text_input("سؤالك", placeholder="اكتب العطل أو الكود هنا...", label_visibility="collapsed")
@@ -156,13 +160,13 @@ def show(role, text):
     with st.chat_message(role, avatar="🧑‍🔧" if role == "assistant" else "🚗"):
         st.markdown(text.replace("\n", "  \n"))
 
-for role, text in st.session_state.messages:
-    show(role, text)
-
 question = (typed.strip() if sent else "") or picked
 if question:
-    show("user", question)
     with st.spinner("بنكشف على العربية..."):
         answer = bot(question)
-    show("assistant", answer)
-    st.session_state.messages += [("user", question), ("assistant", answer)]
+    st.session_state.messages.insert(0, (question, answer))
+
+# الأحدث فوق، تحت خانة الكتابة على طول
+for q, a in st.session_state.messages:
+    show("user", q)
+    show("assistant", a)
