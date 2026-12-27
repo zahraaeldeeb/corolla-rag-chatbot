@@ -44,7 +44,15 @@ h1{font-family:Lalezar,cursive!important;color:#ffd23f;text-align:center;font-si
 @keyframes lane{to{background-position:80px 0}}
 @keyframes pop{from{opacity:0;transform:scale(.9)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important}.car{left:20%}}
+[data-testid="stForm"]{background:rgba(13,17,64,.85);border:3px solid #ffd23f;border-radius:24px;padding:14px;box-shadow:0 0 28px #ffd23f88}
+[data-testid="stTextInput"] input{background:#fff!important;color:#171a35!important;-webkit-text-fill-color:#171a35;font-size:1.15rem;text-align:right;direction:rtl}
+[data-testid="stFormSubmitButton"] button{width:100%;background:#ff4d6d;color:#fff;border:0;border-radius:30px;font-weight:700;transition:.2s}
+[data-testid="stFormSubmitButton"] button:hover{transform:scale(1.03);background:#ff7a3d;color:#fff}
+.sky{position:fixed;inset:0 0 40% 0;pointer-events:none;z-index:0;background-image:radial-gradient(2px 2px at 20px 30px,#fff,transparent),radial-gradient(1.5px 1.5px at 90px 80px,#fff,transparent),radial-gradient(1px 1px at 150px 40px,#fff,transparent);background-size:180px 130px;animation:twinkle 2.5s ease-in-out infinite alternate}
+.moon{position:fixed;top:70px;left:7%;width:60px;height:60px;border-radius:50%;box-shadow:-14px 10px 0 #fff1b0;pointer-events:none}
+@keyframes twinkle{to{opacity:.35}}
 </style>
+<div class="sky"></div><div class="moon"></div>
 <div class="road"><div class="car c"></div><div class="car a"></div><div class="car b"></div></div>
 """
 CSS = CSS.replace("RED", car("#ff4d6d")).replace("BLUE", car("#2ec4ff")).replace("GREEN", car("#4ade80"))
@@ -94,13 +102,13 @@ def load():
                          "repetition_penalty": 1.1, "return_full_text": False}))
     return guide, codes, guide_db, pdf_db, llm
 
-guide, codes, guide_db, pdf_db, llm = load()
-
 def chain(system, parser=None):
     return ChatPromptTemplate.from_messages(
         [("system", system), ("human", "{question}")]) | llm | (parser or StrOutputParser())
 
 def bot(q):
+    global guide, codes, guide_db, pdf_db, llm
+    guide, codes, guide_db, pdf_db, llm = load()
     if "كاوتش" in q and any(w in q for w in ["اغير", "أغير", "تغيير"]):
         return TIRE
     found = [c for c in re.findall(r"[PBCU][0-9A-F]{4}", q.upper()) if c in codes]
@@ -135,6 +143,10 @@ def bot(q):
 if "messages" not in st.session_state:
     st.session_state.messages = [("assistant", "أهلاً يا ريس، العربية مالها؟")]
 
+with st.form("ask", clear_on_submit=True):
+    typed = st.text_input("سؤالك", placeholder="اكتب العطل أو الكود هنا...", label_visibility="collapsed")
+    sent = st.form_submit_button("اسأل الميكانيكي 🚀")
+
 picked = None
 for col, sample in zip(st.columns(3), ["الفرامل بتصفر", "كود P0300", "ازاي اغير الكاوتش"]):
     if col.button(sample):
@@ -147,7 +159,7 @@ def show(role, text):
 for role, text in st.session_state.messages:
     show(role, text)
 
-question = st.chat_input("اكتب العطل أو الكود...") or picked
+question = (typed.strip() if sent else "") or picked
 if question:
     show("user", question)
     with st.spinner("بنكشف على العربية..."):
