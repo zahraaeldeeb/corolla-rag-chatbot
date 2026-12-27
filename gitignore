@@ -1,0 +1,8 @@
+# secrets
+.env
+# owner manual (not ours to publish)
+*.pdf
+# caches and generated files
+__pycache__/
+.ipynb_checkpoints/
+corolla_db*/

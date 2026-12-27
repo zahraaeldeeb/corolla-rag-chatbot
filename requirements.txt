@@ -1,0 +1,12 @@
+langchain-core
+langchain-community
+langchain-huggingface
+langchain-text-splitters
+transformers
+torch
+accelerate
+bitsandbytes>=0.46.1
+sentence-transformers
+faiss-cpu
+pypdf
+pydantic
