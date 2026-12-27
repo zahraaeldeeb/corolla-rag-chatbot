@@ -1,8 +1,6 @@
 
-# -*- coding: utf-8 -*-
-
 # ==========================================
-# 1. Install Libraries (Run once in Colab)
+# 1. Install Libraries
 # ==========================================
 
 !pip install -q langchain-core langchain-text-splitters pypdf
@@ -65,7 +63,11 @@ embeddings = HuggingFaceEmbeddings(
 # 5. Prepare Documents and FAISS
 # ==========================================
 
-if os.path.exists(INDEX_PATH):
+if (
+    os.path.isdir(INDEX_PATH)
+    and os.path.exists(os.path.join(INDEX_PATH, "index.faiss"))
+    and os.path.exists(os.path.join(INDEX_PATH, "index.pkl"))
+):
 
     print("Loading saved FAISS database...")
 
@@ -246,41 +248,67 @@ llm = ChatHuggingFace(llm=pipe)
 
 query_terms = {
 
+    # Brakes
     "الفرامل": "brakes brake system",
     "بتصفر": "squealing squeaking noise",
     "صفير": "squealing squeaking noise",
     "صفارة": "squealing squeaking noise",
 
+    # Engine sounds
     "بتخبط": "knocking noise",
     "خبط": "knocking noise",
     "طقطقة": "clicking noise",
     "تكتكة": "ticking noise",
 
+    # Vibration
     "بتترعش": "vibration shaking",
     "رعشة": "vibration",
 
+    # Overheating
     "بتسخن": "engine overheating high temperature",
     "سخونة": "engine overheating",
     "حرارة": "engine coolant temperature",
 
+    # Steering
     "الدركسيون": "steering wheel steering system",
     "تقيل": "stiff hard steering",
 
+    # Tires
     "الكاوتش": "tire tyre",
     "العجل": "wheel tire",
 
+    # Battery and engine
     "البطارية": "battery",
     "الموتور": "engine",
     "الفتيس": "transmission gearbox",
     "الردياتير": "radiator cooling system",
 
+    # Smoke and oil
     "دخان": "smoke exhaust",
     "زيت": "engine oil",
     "تهريب": "leak leakage",
 
-    "بتطفي": "engine stalling",
+    # Starting problems
     "بتدور": "engine starting",
-    "بتسحب": "acceleration power loss"
+    "مش راضية تدور": "engine will not start starting problem",
+    "مش بتدور": "engine does not start",
+    "مش عايزة تدور": "engine will not start",
+
+    # Sudden engine stop
+    "وقفت فجأة": "vehicle stopped suddenly engine stopped running",
+    "العربية وقفت": "vehicle stopped engine stopped running",
+    "فصلت وأنا ماشي": "engine stopped while driving sudden engine shutdown",
+    "فصلت وانا ماشي": "engine stopped while driving sudden engine shutdown",
+    "بطلت مرة واحدة": "engine suddenly stopped running engine stall",
+    "بطلت فجأة": "engine suddenly stopped running engine stall",
+    "الموتور وقف": "engine stopped running engine stall",
+    "الموتور بطل": "engine stopped running engine stall",
+    "طفت": "engine shut off suddenly",
+    "فصلت": "engine shut off suddenly",
+    "بطلت": "engine stopped running engine stall",
+    "وقفت": "vehicle stopped engine stopped",
+    "مش بتسحب": "loss of engine power",
+    "فقدت القوة": "loss of engine power"
 }
 
 
@@ -288,12 +316,16 @@ def expand_query(q):
 
     terms = []
 
+    q_lower = q.lower()
+
     for word, meaning in query_terms.items():
 
-        if word in q:
+        if word in q_lower:
             terms.append(meaning)
 
-    return q + " " + " ".join(terms)
+    expanded = q + " " + " ".join(terms)
+
+    return expanded
 
 
 # ==========================================
@@ -309,13 +341,20 @@ answer_prompt = ChatPromptTemplate.from_messages([
 
         قواعد الإجابة:
 
-        - رد باللهجة المصرية الطبيعية.
-        - اعتمد فقط على المعلومات الموجودة في CONTEXT.
-        - لا تخترع أسباب أو حلول غير مذكورة في المصدر.
-        - لو المعلومات غير كافية، قل إن الكتالوج لا يوضح السبب.
-        - اشرح للمستخدم ببساطة وباختصار.
-        - لو فيه تحذير أمان في المصدر، اذكره.
-        - لا تدّعي أنك شخص أو ميكانيكي.
+        1. رد باللهجة المصرية الطبيعية والبسيطة.
+        2. اعتمد فقط على المعلومات الموجودة في CONTEXT.
+        3. لا تخترع أسباب أو حلول غير مذكورة في المصدر.
+        4. لو المعلومات غير كافية، وضح أن الداتا الحالية
+           لا تحتوي على معلومة مؤكدة عن المشكلة.
+        5. لا تفترض أن كل مشكلة لها سبب واحد.
+        6. اسأل المستخدم عن تفاصيل إضافية لو السؤال عام
+           والمعلومات المتاحة لا تكفي.
+        7. لو فيه تحذير أمان في المصدر، اذكره.
+        8. لا تدّعي أنك شخص أو ميكانيكي.
+        9. لا تقدم خطوات إصلاح غير موجودة في المصدر.
+        10. لو العربية توقفت أثناء القيادة، لا تطلب من
+            المستخدم مواصلة القيادة. وجّهه لمكان آمن
+            وطلب المساعدة عند الحاجة.
 
         CONTEXT:
         {context}
@@ -338,7 +377,7 @@ def bot(q):
     q = q.strip()
 
     if not q:
-        return "اكتبلي المشكلة الأول يا ريس."
+        return "اكتبلي المشكلة الأول."
 
     # --------------------------------------
     # Direct OBD Code Search
@@ -367,8 +406,10 @@ def bot(q):
 
     search_q = expand_query(q)
 
+    print("\nExpanded Query:", search_q)
+
     # --------------------------------------
-    # Search All Sources
+    # Search FAISS Database
     # --------------------------------------
 
     docs = db.similarity_search(
@@ -382,13 +423,31 @@ def bot(q):
             "ملقتش معلومات كفاية عن المشكلة دي في الداتا."
         )
 
-    context = "\n\n".join(
-        doc.page_content
-        for doc in docs
-    )
+    # --------------------------------------
+    # Prepare Context
+    # --------------------------------------
+
+    context_parts = []
+
+    for i, doc in enumerate(docs, start=1):
+
+        source = doc.metadata.get("source", "Unknown")
+        page = doc.metadata.get("page", "N/A")
+
+        context_parts.append(
+            f"""
+            Document {i}
+            Source: {source}
+            Page: {page}
+
+            {doc.page_content}
+            """
+        )
+
+    context = "\n\n".join(context_parts)
 
     # --------------------------------------
-    # Generate Egyptian Arabic Answer
+    # Generate Answer
     # --------------------------------------
 
     answer = answer_chain.invoke({
@@ -399,23 +458,34 @@ def bot(q):
     })
 
     # --------------------------------------
-    # Show Manual Pages
+    # Show Sources
     # --------------------------------------
 
-    pages = sorted({
+    sources = []
 
-        doc.metadata["page"]
+    for doc in docs:
 
-        for doc in docs
+        source = doc.metadata.get("source", "Unknown")
+        page = doc.metadata.get("page")
 
-        if "page" in doc.metadata
+        if page:
+            sources.append(f"صفحة {page} من الكتالوج")
 
-    })
+        elif source == "Toyota Markdown":
+            chunk_id = doc.metadata.get("chunk_id")
+            if chunk_id:
+                sources.append(f"دليل الصيانة - {chunk_id}")
 
-    if pages:
+        elif source == "OBD Codes":
+            sources.append("قاعدة بيانات OBD-II")
+
+    sources = list(dict.fromkeys(sources))
+
+    if sources:
 
         answer += (
-            f"\n\n📖 صفحات الكتالوج: {pages}"
+            "\n\n📚 المصادر المستخدمة:\n"
+            + "\n".join(sources)
         )
 
     return answer
@@ -425,31 +495,7 @@ def bot(q):
 # 11. Chat Function
 # ==========================================
 
-tire_steps = """
-تغيير الكاوتش:
-
-1. اركن على أرض مستوية، شد فرامل اليد، حط على P، واطفي الموتور.
-2. حط سنادة عند العجلة المقابلة.
-3. فك الصواميل سنة والعربية على الأرض.
-4. ارفع من نقطة الكوريك المحددة في الكتالوج، ومتدخلش تحت العربية.
-5. غيّر العجلة واربط الصواميل بالإيد.
-6. نزّل العربية واربط الصواميل بشكل متقاطع.
-
-📖 راجع الكتالوج صفحات 519 لـ 522 قبل ما تبدأ.
-"""
-
-
 def chat(q):
-
-    if (
-        "كاوتش" in q
-        and any(
-            word in q
-            for word in ["اغير", "أغير", "تغيير"]
-        )
-    ):
-
-        return tire_steps
 
     return bot(q)
 
@@ -468,17 +514,23 @@ questions = [
 
     "يعني ايه كود P0300؟",
 
-    "ازاي اعمل كشري؟"
+    "العربية وقفت فجأة",
+
+    "العربية فصلت وأنا ماشي",
+
+    "الموتور بطل مرة واحدة",
+
+    "العربية مش راضية تدور"
 
 ]
 
 for q in questions:
 
-    print("إنت:", q)
+    print("\nإنت:", q)
 
-    print(chat(q))
+    print("\nالبوت:", chat(q))
 
-    print("-" * 60)
+    print("\n" + "=" * 70)
 
 
 # ==========================================
@@ -490,6 +542,7 @@ while True:
     q = input("\nإنت: ").strip()
 
     if q.lower() == "exit":
+        print("مع السلامة!")
         break
 
     if q:
